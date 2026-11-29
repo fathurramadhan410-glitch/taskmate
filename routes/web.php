@@ -27,9 +27,9 @@ Route::get('/', [DashboardController::class, 'landing'])->name('landing');
 // Halaman undangan via link bertanda tangan (bisa diakses sebelum login,
 // akan diarahkan ke login terlebih dahulu lalu kembali otomatis)
 Route::get('/gabung/{kode}', [JoinController::class, 'show'])
-    ->name('gabung.kode')->middleware(['signed', 'throttle:12,1']);
+    ->name('gabung.kode')->middleware(['signed:relative', 'throttle:12,1']);
 Route::post('/gabung/{kode}', [JoinController::class, 'confirm'])
-    ->name('gabung.konfirmasi')->middleware(['signed', 'throttle:12,1']);
+    ->name('gabung.konfirmasi')->middleware(['signed:relative', 'throttle:12,1']);
 
 // Halaman Legal (Publik — dapat diakses sebelum login)
 Route::view('/ketentuan-layanan', 'legal.ketentuan-layanan')->name('terms');

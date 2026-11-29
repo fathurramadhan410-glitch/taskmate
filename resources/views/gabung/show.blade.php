@@ -52,7 +52,7 @@
                 chat, serta repository workspace ini. Keanggotaan Anda tidak akan terlihat oleh workspace lain.
             </p>
 
-            <form method="POST" action="{{ \Illuminate\Support\Facades\URL::signedRoute('gabung.konfirmasi', ['kode' => $workspace->kode_undangan]) }}">
+            <form method="POST" action="{{ \Illuminate\Support\Facades\URL::signedRoute('gabung.konfirmasi', ['kode' => $workspace->kode_undangan], absolute: false) }}">
                 @csrf
                 <button type="submit" class="btn btn-primary btn-lg btn-block">
                     <x-icon name="check"/> Ya, Gabung ke Workspace Ini

@@ -2163,3 +2163,12 @@
 .auth-alert.aa-kuning p { color: #A16207; }
 .auth-alert.aa-kuning .aa-alasan { color: #92400E; }
 @keyframes authAlertIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+
+/* Merapikan posisi tombol burger ke kanan pada tampilan mobile */
+.landing-nav-inner {
+    width: 100%;
+}
+
+.nav-burger {
+    margin-left: auto;
+}

@@ -13,10 +13,12 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
-        $middleware->alias([
-            'workspace.member' => EnsureWorkspaceMember::class,
-        ]);
-    })
+    $middleware->trustProxies(at: '*');
+
+    $middleware->alias([
+        'workspace.member' => EnsureWorkspaceMember::class,
+    ]);
+})
     ->withExceptions(function (Exceptions $exceptions) {
         // Pesan ramah ketika unggahan melebihi batas php.ini (upload_max_filesize / post_max_size)
         $exceptions->render(function (Illuminate\Http\Exceptions\PostTooLargeException $e, Request $request) {

@@ -43,6 +43,7 @@ class RegisterController extends Controller
         Auth::login($user);
         $request->session()->regenerate();
 
-        return redirect()->route('dashboard')->with('sukses', 'Akun berhasil dibuat. Selamat bergabung di TaskMate, '.$user->nama.'!');
+        return redirect()->intended(route('dashboard'))
+            ->with('sukses', 'Akun berhasil dibuat. Selamat bergabung di TaskMate, '.$user->nama.'!');
     }
 }

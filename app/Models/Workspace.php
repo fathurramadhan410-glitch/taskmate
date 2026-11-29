@@ -80,9 +80,15 @@ class Workspace extends Model
 
     /** Link undangan bertanda tangan (signed URL) — tidak bisa dimanipulasi */
     public function inviteLink(): string
-    {
-        return URL::signedRoute('gabung.kode', ['kode' => $this->kode_undangan]);
-    }
+{
+    $relativeSignedPath = URL::signedRoute(
+        'gabung.kode',
+        ['kode' => $this->kode_undangan],
+        absolute: false
+    );
+
+    return url($relativeSignedPath);
+}
 
     public function leaderMember(): ?WorkspaceMember
     {
