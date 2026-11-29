@@ -33,7 +33,9 @@ class AkunController extends Controller
         }
 
         $totalSemua     = $semuaUser->count();
-        $totalAdmin     = $semuaUser->filter(fn ($u) => $this->nilaiTeks($u->role) === 'admin')->count();
+        // REVISI v8.5 — penghitungan admin konsisten dengan aturan di blade
+        // (menerima nilai "admin" maupun "administrator").
+        $totalAdmin     = $semuaUser->filter(fn ($u) => in_array($this->nilaiTeks($u->role), ['admin', 'administrator'], true))->count();
         $totalMahasiswa = $totalSemua - $totalAdmin;
         $totalBlokir    = $semuaUser->filter(fn ($u) => $this->dianggapDiblokir($u))->count();
         $totalAktif     = $totalSemua - $totalBlokir;
@@ -70,7 +72,7 @@ class AkunController extends Controller
     public function store(Request $request)
     {
         $nama     = trim((string) ($request->input('nama') ?: $request->input('name')));
-        $email    = trim((string) $request->input('email'));
+        $email    = trim((string) ($request->input('email')));
         $password = (string) ($request->input('password') ?: $request->input('kata_sandi'));
         $role     = $this->normalisasiRole($request->input('role') ?: $request->input('peran'));
 
@@ -214,6 +216,15 @@ class AkunController extends Controller
         }
         if ((int) auth()->id() === (int) $akun->id_user) {
             return $this->kembali('gagal', 'Anda tidak bisa memblokir akun Anda sendiri.');
+        }
+
+        // REVISI v8.5 — pengaman berbasis peran di sisi server:
+        // semua akun dengan peran Administrator dilindungi, bukan hanya
+        // sesi admin yang sedang masuk. Meskipun tombol Blokir disembunyikan
+        // di halaman, permintaan yang menyasar akun administrator (misal
+        // lewat URL langsung) tetap ditolak di sini.
+        if (in_array($this->nilaiTeks($akun->role), ['admin', 'administrator'], true)) {
+            return $this->kembali('gagal', 'Akun dengan peran Administrator tidak bisa diblokir.');
         }
 
         // Baca alasan yang diinput admin di form Blokir (field "alasan",

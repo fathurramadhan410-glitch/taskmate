@@ -31,6 +31,10 @@ Route::get('/gabung/{kode}', [JoinController::class, 'show'])
 Route::post('/gabung/{kode}', [JoinController::class, 'confirm'])
     ->name('gabung.konfirmasi')->middleware(['signed', 'throttle:12,1']);
 
+// Halaman Legal (Publik — dapat diakses sebelum login)
+Route::view('/ketentuan-layanan', 'legal.ketentuan-layanan')->name('terms');
+Route::view('/kebijakan-privasi', 'legal.kebijakan-privasi')->name('privacy');
+
 /* ============================ AUTENTIKASI ============================ */
 
 Route::middleware('guest')->group(function () {

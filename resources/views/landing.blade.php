@@ -32,7 +32,7 @@
             @endauth
             @guest
                 <a href="{{ route('login') }}" class="btn btn-light">Masuk</a>
-                <a href="{{ route('register') }}" class="btn btn-light">Daftar Gratis</a>
+                <a href="{{ route('register') }}" class="btn btn-light">Daftar</a>
             @endguest
         </div>
         <button type="button" class="nav-burger" id="navBurger"

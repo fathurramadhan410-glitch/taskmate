@@ -3,86 +3,76 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\SiakadApp;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 
+/**
+ * Kelola aplikasi SIAKAD & E-Learning (menu Administrator).
+ *
+ * LANGKAH 42 — SATU TABEL UNTUK SEMUA:
+ * Sebelumnya controller ini menulis ke tabel "siakad_applications",
+ * padahal model SiakadApp dan halaman semua-role (/siakad) membaca
+ * tabel "siakad_apps" (hasil migrasi resmi). Akibatnya deskripsi dan
+ * aplikasi yang disimpan admin tidak pernah tampil di halaman pengguna.
+ * Kini controller bekerja pada tabel yang sama lewat model SiakadApp.
+ */
 class SiakadAppController extends Controller
 {
-    /**
-     * Cache metadata kolom tabel siakad_applications.
-     * Dipakai agar controller tetap aman walau skema tabel berubah.
-     */
-    private static ?array $cacheKolom = null;
-
     /* =====================================================================
-     |  AKSI UTAMA
+     |  AKSI UTAMA (dipakai routes/web.php)
      * ==================================================================== */
 
     /**
      * Daftar aplikasi SIAKAD (GET /admin/siakad).
+     * Mendukung ?q= (pencarian) dan ?edit= (memuat aplikasi ke form atas).
      */
-    public function index()
+    public function index(Request $request)
     {
-        $q = trim((string) request()->query('q', ''));
+        $q = trim((string) $request->query('q', ''));
 
-        $daftar = collect();
-
-        try {
-            $query = DB::table('siakad_applications');
-
-            // Pencarian sederhana (aman: hanya kolom yang benar-benar ada).
-            if ($q !== '') {
-                $kolomCari = ['nama', 'url'];
-                foreach (['tag', 'deskripsi'] as $kolomTambahan) {
-                    if ($this->adaKolom($kolomTambahan)) {
-                        $kolomCari[] = $kolomTambahan;
-                    }
-                }
-
-                $query->where(function ($sub) use ($q, $kolomCari) {
-                    foreach ($kolomCari as $kolom) {
-                        $sub->orWhere($kolom, 'like', "%{$q}%");
-                    }
+        $apps = SiakadApp::query()
+            ->when($q !== '', function ($query) use ($q) {
+                $query->where(function ($sub) use ($q) {
+                    $sub->where('nama', 'like', "%{$q}%")
+                        ->orWhere('url', 'like', "%{$q}%")
+                        ->orWhere('tag', 'like', "%{$q}%")
+                        ->orWhere('deskripsi', 'like', "%{$q}%");
                 });
-            }
+            })
+            ->orderBy('urutan')
+            ->orderBy('nama')
+            ->orderBy('id_siakad_app')
+            ->get();
 
-            // Urutkan berdasarkan urutan (jika kolomnya ada), lalu id.
-            if ($this->adaKolom('urutan')) {
-                $query->orderByRaw('COALESCE(urutan, 999999) ASC');
-            }
-            $query->orderBy('id', 'ASC');
-
-            $daftar = $query->get();
-        } catch (\Throwable $e) {
-            $daftar = collect();
+        // Mode edit: /admin/siakad?edit=ID mengisi form di atas dengan data aplikasi.
+        $editApp = null;
+        $idEdit  = (int) $request->query('edit', 0);
+        if ($idEdit > 0) {
+            $editApp = SiakadApp::find($idEdit);
         }
 
-        $totalSemua = $daftar->count();
-
-        // Beberapa alias nama variabel disediakan agar kompatibel dengan view
-        // yang sudah ada (view boleh memakai nama variabel mana pun di daftar ini).
         return view('admin.siakad', [
-            'aplikasi'       => $daftar,
-            'aplikasis'      => $daftar,
-            'daftarAplikasi' => $daftar,
-            'daftar'         => $daftar,
-            'siakad'         => $daftar,
-            'siakadApps'     => $daftar,
-            'apps'           => $daftar,
-            'totalSemua'     => $totalSemua,
-            'totalAplikasi'  => $totalSemua,
-            'q'              => $q,
+            'apps'    => $apps,
+            'editApp' => $editApp,
+            'q'       => $q,
+
+            // Alias lama dipertahankan agar kompatibel dengan berkas view mana pun.
+            'aplikasi'       => $apps,
+            'aplikasis'      => $apps,
+            'daftarAplikasi' => $apps,
+            'daftar'         => $apps,
+            'siakad'         => $apps,
+            'siakadApps'     => $apps,
+            'totalSemua'     => $apps->count(),
+            'totalAplikasi'  => $apps->count(),
         ]);
     }
 
-    /**
-     * Alias untuk index() kalau route memanggil method "daftar".
-     */
+    /** Alias untuk index() bila route memanggil method "daftar". */
     public function daftar()
     {
-        return $this->index();
+        return $this->index(request());
     }
 
     /**
@@ -90,19 +80,7 @@ class SiakadAppController extends Controller
      */
     public function store(Request $request)
     {
-        $validasi = Validator::make($request->all(), [
-            'nama'      => ['required', 'string', 'max:255'],
-            'url'       => ['required', 'string', 'max:500'],
-            'deskripsi' => ['nullable', 'string', 'max:2000'],
-            'urutan'    => ['nullable', 'integer', 'min:0'],
-            'logo'      => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp,gif,svg', 'max:4096'],
-        ], [
-            'required' => ':attribute wajib diisi.',
-            'max'      => ':attribute terlalu panjang atau terlalu besar.',
-            'image'    => 'Logo harus berupa gambar (JPG/PNG/WEBP/GIF/SVG).',
-            'mimes'    => 'Format logo harus JPG, PNG, WEBP, GIF, atau SVG.',
-            'integer'  => 'Urutan harus berupa angka.',
-        ]);
+        $validasi = $this->validasi($request);
 
         if ($validasi->fails()) {
             return back()
@@ -111,25 +89,22 @@ class SiakadAppController extends Controller
                 ->with('gagal', 'Periksa kembali isian form: ' . $validasi->errors()->first());
         }
 
-        if ($request->hasFile('logo') && !$request->file('logo')->isValid()) {
-            return back()
-                ->withInput()
-                ->with('gagal', 'Logo gagal diunggah. Periksa ukuran file (maksimal 4 MB) dan formatnya (JPG/PNG/WEBP/GIF/SVG).');
-        }
-
         $logo = $this->simpanLogo($request);
 
-        // Urutan otomatis: kalau form tidak mengisi urutan, pakai (max urutan) + 1.
-        $urutan = $request->filled('urutan')
-            ? (int) $request->input('urutan')
-            : ($this->adaKolom('urutan') ? ((int) DB::table('siakad_applications')->max('urutan') + 1) : null);
-
-        $data = $this->dataAplikasi($request, $logo, $urutan, true);
-
         try {
-            DB::table('siakad_applications')->insert($data);
+            SiakadApp::create([
+                'nama'      => trim((string) $request->input('nama')),
+                'url'       => trim((string) $request->input('url')),
+                'deskripsi' => $this->teksBersih($request->input('deskripsi')),
+                'tag'       => $this->teksBersih($request->input('tag')) ?? 'Umum',
+                'urutan'    => $request->filled('urutan')
+                    ? max(0, (int) $request->input('urutan'))
+                    : ((int) SiakadApp::max('urutan') + 1),
+                'logo'      => $logo,
+                'aktif'     => true, // eksplisit: aplikasi baru langsung tampil di halaman semua-role
+            ]);
         } catch (\Throwable $e) {
-            // Insert gagal → hapus logo yang sudah terunggah agar tidak jadi file yatim.
+            // Simpan gagal → hapus logo yang sudah terunggah agar tidak jadi berkas yatim.
             $this->hapusFileLogo($logo);
 
             return redirect()->route('admin.siakad')
@@ -137,12 +112,10 @@ class SiakadAppController extends Controller
         }
 
         return redirect()->route('admin.siakad')
-            ->with('sukses', 'Aplikasi SIAKAD berhasil ditambahkan.');
+            ->with('sukses', 'Aplikasi SIAKAD berhasil ditambahkan dan langsung tampil di halaman SIAKAD & E-Learning.');
     }
 
-    /**
-     * Alias untuk store() kalau route memanggil method "simpan".
-     */
+    /** Alias untuk store() bila route memanggil method "simpan". */
     public function simpan(Request $request)
     {
         return $this->store($request);
@@ -153,26 +126,14 @@ class SiakadAppController extends Controller
      */
     public function update(Request $request, $app)
     {
-        $aplikasi = DB::table('siakad_applications')->where('id', $app)->first();
+        $aplikasi = SiakadApp::find($app);
 
         if (!$aplikasi) {
             return redirect()->route('admin.siakad')
                 ->with('gagal', 'Aplikasi SIAKAD tidak ditemukan.');
         }
 
-        $validasi = Validator::make($request->all(), [
-            'nama'      => ['required', 'string', 'max:255'],
-            'url'       => ['required', 'string', 'max:500'],
-            'deskripsi' => ['nullable', 'string', 'max:2000'],
-            'urutan'    => ['nullable', 'integer', 'min:0'],
-            'logo'      => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp,gif,svg', 'max:4096'],
-        ], [
-            'required' => ':attribute wajib diisi.',
-            'max'      => ':attribute terlalu panjang atau terlalu besar.',
-            'image'    => 'Logo harus berupa gambar (JPG/PNG/WEBP/GIF/SVG).',
-            'mimes'    => 'Format logo harus JPG, PNG, WEBP, GIF, atau SVG.',
-            'integer'  => 'Urutan harus berupa angka.',
-        ]);
+        $validasi = $this->validasi($request);
 
         if ($validasi->fails()) {
             return back()
@@ -181,21 +142,27 @@ class SiakadAppController extends Controller
                 ->with('gagal', 'Periksa kembali isian form: ' . $validasi->errors()->first());
         }
 
-        if ($request->hasFile('logo') && !$request->file('logo')->isValid()) {
-            return back()
-                ->withInput()
-                ->with('gagal', 'Logo gagal diunggah. Periksa ukuran file (maksimal 4 MB) dan formatnya (JPG/PNG/WEBP/GIF/SVG).');
-        }
-
         $logoBaru = $this->simpanLogo($request);
+        $logoLama = $aplikasi->logo;
+
+        $data = [
+            'nama'      => trim((string) $request->input('nama')),
+            'url'       => trim((string) $request->input('url')),
+            'deskripsi' => $this->teksBersih($request->input('deskripsi')),
+            'tag'       => $this->teksBersih($request->input('tag')) ?? 'Umum',
+        ];
 
         // Kalau form tidak mengisi urutan, nilai urutan lama dipertahankan.
-        $urutan = $request->filled('urutan') ? (int) $request->input('urutan') : null;
+        if ($request->filled('urutan')) {
+            $data['urutan'] = max(0, (int) $request->input('urutan'));
+        }
 
-        $data = $this->dataAplikasi($request, $logoBaru, $urutan, false);
+        if ($logoBaru) {
+            $data['logo'] = $logoBaru;
+        }
 
         try {
-            DB::table('siakad_applications')->where('id', $app)->update($data);
+            $aplikasi->update($data);
         } catch (\Throwable $e) {
             $this->hapusFileLogo($logoBaru);
 
@@ -203,52 +170,50 @@ class SiakadAppController extends Controller
                 ->with('gagal', 'Gagal memperbarui aplikasi SIAKAD: ' . $e->getMessage());
         }
 
-        // Update sudah berhasil → kalau logo diganti, rapikan file logo lama.
-        if (!empty($data['logo']) && !empty($aplikasi->logo) && $data['logo'] !== $aplikasi->logo) {
-            $this->hapusFileLogo($aplikasi->logo);
+        // Update sukses → rapikan berkas logo lama bila diganti.
+        if ($logoBaru && !empty($logoLama) && $logoLama !== $logoBaru) {
+            $this->hapusFileLogo($logoLama);
         }
 
         return redirect()->route('admin.siakad')
             ->with('sukses', 'Aplikasi SIAKAD berhasil diperbarui.');
     }
 
-    /**
-     * Alias untuk update() kalau route memanggil method "perbarui".
-     */
+    /** Alias untuk update() bila route memanggil method "perbarui". */
     public function perbarui(Request $request, $app)
     {
         return $this->update($request, $app);
     }
 
     /**
-     * Hapus aplikasi (POST /admin/siakad/{app}/hapus atau DELETE /admin/siakad/{app}).
+     * Hapus aplikasi (POST /admin/siakad/{app}/hapus).
      */
     public function destroy($app)
     {
-        $aplikasi = DB::table('siakad_applications')->where('id', $app)->first();
+        $aplikasi = SiakadApp::find($app);
 
         if (!$aplikasi) {
             return redirect()->route('admin.siakad')
                 ->with('gagal', 'Aplikasi SIAKAD tidak ditemukan.');
         }
 
+        $logoLama = $aplikasi->logo;
+
         try {
-            DB::table('siakad_applications')->where('id', $app)->delete();
+            $aplikasi->delete();
         } catch (\Throwable $e) {
             return redirect()->route('admin.siakad')
                 ->with('gagal', 'Gagal menghapus aplikasi SIAKAD: ' . $e->getMessage());
         }
 
-        // Hapus sudah sukses → rapikan file logo milik aplikasi tersebut.
-        $this->hapusFileLogo($aplikasi->logo);
+        // Hapus sukses → rapikan berkas logo milik aplikasi tersebut.
+        $this->hapusFileLogo($logoLama);
 
         return redirect()->route('admin.siakad')
             ->with('sukses', 'Aplikasi SIAKAD berhasil dihapus.');
     }
 
-    /**
-     * Alias untuk destroy() kalau route memanggil method "hapus".
-     */
+    /** Alias untuk destroy() bila route memanggil method "hapus". */
     public function hapus($app)
     {
         return $this->destroy($app);
@@ -259,134 +224,39 @@ class SiakadAppController extends Controller
      * ==================================================================== */
 
     /**
-     * Susun data untuk insert/update berdasarkan input form.
-     * Hanya kolom yang benar-benar ada di tabel yang diikutkan.
+     * Aturan validasi form Tambah/Edit Aplikasi.
+     * Batas panjang mengikuti skema tabel siakad_apps (migrasi resmi).
      */
-    private function dataAplikasi(Request $request, ?string $logo, ?int $urutan, bool $dataBaru): array
+    private function validasi(Request $request)
     {
-        $data = [];
+        return Validator::make($request->all(), [
+            'nama'      => ['required', 'string', 'max:100'],
+            'url'       => ['required', 'string', 'max:255'],
+            'deskripsi' => ['nullable', 'string', 'max:2000'],
+            'tag'       => ['nullable', 'string', 'max:50'],
+            'urutan'    => ['nullable', 'integer', 'min:0'],
+            'logo'      => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp,gif,svg', 'max:4096'],
+        ], [
+            'required' => ':attribute wajib diisi.',
+            'max'      => ':attribute terlalu panjang atau terlalu besar.',
+            'image'    => 'Logo harus berupa gambar (JPG/PNG/WEBP/GIF/SVG).',
+            'mimes'    => 'Format logo harus JPG, PNG, WEBP, GIF, atau SVG.',
+            'integer'  => 'Urutan harus berupa angka.',
+        ]);
+    }
 
-        $data['nama'] = trim((string) $request->input('nama', ''));
-        $data['url']  = trim((string) $request->input('url', ''));
+    /** Ubah input teks menjadi NULL bila kosong (tersimpan NULL, bukan ''). */
+    private function teksBersih($nilai): ?string
+    {
+        $teks = trim((string) ($nilai ?? ''));
 
-        // Deskripsi — simpan hanya jika kolomnya ada di tabel.
-        if ($request->has('deskripsi') && $this->adaKolom('deskripsi')) {
-            $data['deskripsi'] = trim((string) $request->input('deskripsi', ''));
-        }
-
-        // Tag/kategori — simpan hanya jika kolomnya ada dan form mengirimnya.
-        $tag = trim((string) ($request->input('tag') ?? $request->input('kategori') ?? ''));
-        if ($tag !== '' && $this->adaKolom('tag')) {
-            $data['tag'] = $tag;
-        }
-
-        // Urutan.
-        if (!is_null($urutan) && $this->adaKolom('urutan')) {
-            $data['urutan'] = (int) $urutan;
-        }
-
-        // Logo.
-        if (!empty($logo) && $this->adaKolom('logo')) {
-            $data['logo'] = $logo;
-        }
-
-        if ($this->adaKolom('updated_at')) {
-            $data['updated_at'] = now();
-        }
-
-        // Untuk data baru: pastikan semua kolom NOT NULL tanpa default ikut terisi
-        // (ini yang mencegah error 1364 "Field 'tag' doesn't have a default value").
-        if ($dataBaru) {
-            $data = $this->lengkapiKolomWajib($data);
-        }
-
-        return $data;
+        return $teks === '' ? null : $teks;
     }
 
     /**
-     * Pastikan semua kolom NOT NULL tanpa nilai default mendapatkan nilai saat
-     * insert (mencegah error 1364 "Field ... doesn't have a default value").
-     */
-    private function lengkapiKolomWajib(array $data): array
-    {
-        foreach ($this->kolomAplikasi() as $kolom) {
-            $nama = (string) ($kolom->name ?? '');
-
-            if ($nama === '' || $nama === 'id' || array_key_exists($nama, $data)) {
-                continue;
-            }
-
-            $extra = strtolower((string) ($kolom->extra ?? ''));
-
-            // Lewati kolom auto_increment dan kolom hasil generate.
-            if (str_contains($extra, 'auto_increment') || str_contains($extra, 'generated always')) {
-                continue;
-            }
-
-            // Lewati kolom yang boleh NULL atau sudah punya nilai default.
-            $bolehNull    = strtoupper((string) ($kolom->is_nullable ?? 'YES')) === 'YES';
-            $punyaDefault = !is_null($kolom->column_default ?? null);
-
-            if ($bolehNull || $punyaDefault) {
-                continue;
-            }
-
-            $data[$nama] = $this->nilaiIsiWajib($kolom);
-        }
-
-        return $data;
-    }
-
-    /**
-     * Nilai pengganti untuk kolom wajib yang tidak diisi form.
-     */
-    private function nilaiIsiWajib(object $kolom)
-    {
-        $tipe      = strtolower((string) ($kolom->data_type ?? ''));
-        $tipePenuh = strtolower((string) ($kolom->column_type ?? ''));
-        $nama      = strtolower((string) ($kolom->name ?? ''));
-
-        // Kolom angka.
-        if (in_array($tipe, ['int', 'bigint', 'smallint', 'mediumint', 'tinyint', 'decimal', 'numeric', 'float', 'double'], true)) {
-            return 0;
-        }
-
-        // Kolom tanggal/waktu.
-        if (in_array($tipe, ['date', 'datetime', 'timestamp'], true)) {
-            return now();
-        }
-
-        // Kolom enum/set: pakai anggota pertama agar nilainya selalu valid.
-        if (in_array($tipe, ['enum', 'set'], true) && preg_match('/^(enum|set)\((.*)\)$/i', $tipePenuh, $m)) {
-            $anggota = str_getcsv($m[2], ',', "'");
-            if (!empty($anggota) && $anggota[0] !== null && $anggota[0] !== '') {
-                return $anggota[0];
-            }
-        }
-
-        // Kolom teks: pakai nilai default yang wajar bila dikenal.
-        return $this->nilaiDefaultTeks($nama);
-    }
-
-    /**
-     * Peta nilai default yang wajar untuk kolom teks wajib.
-     */
-    private function nilaiDefaultTeks(string $namaKolom): string
-    {
-        $peta = [
-            'tag'      => 'Umum',
-            'kategori' => 'umum',
-            'status'   => 'aktif',
-            'tipe'     => 'umum',
-            'jenis'    => 'umum',
-        ];
-
-        return $peta[$namaKolom] ?? '';
-    }
-
-    /**
-     * Simpan file logo ke public/uploads/siakad.
-     * Mengembalikan path relatif (mis. "uploads/siakad/169..._logo.png") atau null.
+     * Simpan logo ke public/images/siakad dan kembalikan NAMA BERKAS saja
+     * (mis. "1737..._logo_edlink.png") — sesuai konvensi accessor logo_url
+     * pada model SiakadApp, sehingga logo tampil benar di halaman semua-role.
      */
     private function simpanLogo(Request $request): ?string
     {
@@ -397,106 +267,34 @@ class SiakadAppController extends Controller
         $berkas     = $request->file('logo');
         $namaAsli   = pathinfo($berkas->getClientOriginalName(), PATHINFO_FILENAME);
         $ekstensi   = strtolower($berkas->getClientOriginalExtension() ?: 'png');
-        $namaBersih = preg_replace('/[^A-Za-z0-9\-_]/', '_', $namaAsli);
-        $namaBersih = trim((string) $namaBersih, '_');
-
-        if ($namaBersih === '') {
-            $namaBersih = 'logo';
-        }
-
+        $namaBersih = trim((string) preg_replace('/[^A-Za-z0-9\-_]/', '_', $namaAsli), '_') ?: 'logo';
         $namaBerkas = time() . '_' . $namaBersih . '.' . $ekstensi;
-        $folder     = public_path('uploads/siakad');
 
+        $folder = public_path('images/siakad');
         if (!is_dir($folder)) {
             @mkdir($folder, 0775, true);
         }
 
         $berkas->move($folder, $namaBerkas);
 
-        return 'uploads/siakad/' . $namaBerkas;
+        return $namaBerkas;
     }
 
     /**
-     * Hapus file logo di public/uploads/siakad (hanya di folder itu, supaya aman).
+     * Hapus berkas logo di public/images/siakad.
+     * Hanya nama berkas polos yang disentuh (yang mengandung "/" dilewati)
+     * supaya logo bawaan lain tidak ikut terhapus.
      */
-    private function hapusFileLogo(?string $pathLogo): void
+    private function hapusFileLogo(?string $namaBerkas): void
     {
-        if (empty($pathLogo)) {
+        if (empty($namaBerkas) || str_contains($namaBerkas, '/')) {
             return;
         }
 
-        if (!str_starts_with($pathLogo, 'uploads/siakad/')) {
-            return;
-        }
-
-        $pathLengkap = public_path($pathLogo);
+        $pathLengkap = public_path('images/siakad/' . $namaBerkas);
 
         if (is_file($pathLengkap)) {
             @unlink($pathLengkap);
         }
-    }
-
-    /**
-     * Metadata kolom tabel siakad_applications (dari information_schema).
-     */
-    private function kolomAplikasi(): array
-    {
-        if (self::$cacheKolom !== null) {
-            return self::$cacheKolom;
-        }
-
-        try {
-            self::$cacheKolom = DB::select(
-                "SELECT column_name AS `name`, data_type AS `data_type`, column_type AS `column_type`,
-                        is_nullable AS `is_nullable`, column_default AS `column_default`, extra AS `extra`
-                 FROM information_schema.columns
-                 WHERE table_schema = DATABASE()
-                   AND table_name = 'siakad_applications'
-                 ORDER BY ordinal_position ASC"
-            );
-        } catch (\Throwable $e) {
-            self::$cacheKolom = [];
-        }
-
-        return self::$cacheKolom;
-    }
-
-    /**
-     * Daftar nama kolom tabel siakad_applications.
-     */
-    private function namaKolom(): array
-    {
-        $daftarNama = [];
-
-        foreach ($this->kolomAplikasi() as $kolom) {
-            $daftarNama[] = (string) ($kolom->name ?? '');
-        }
-
-        $daftarNama = array_values(array_filter($daftarNama));
-
-        if (!empty($daftarNama)) {
-            return $daftarNama;
-        }
-
-        // Cadangan kalau information_schema gagal.
-        try {
-            return Schema::getColumnListing('siakad_applications');
-        } catch (\Throwable $e) {
-            return [];
-        }
-    }
-
-    /**
-     * Cek apakah sebuah kolom ada di tabel siakad_applications.
-     */
-    private function adaKolom(string $namaKolom): bool
-    {
-        $semuaKolom = $this->namaKolom();
-
-        if (empty($semuaKolom)) {
-            return false;
-        }
-
-        return in_array($namaKolom, $semuaKolom, true);
     }
 }
